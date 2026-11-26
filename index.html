@@ -3602,34 +3602,37 @@ document.addEventListener('click', function(event) {
       try {
         if (btn) { btn.disabled = true; btn.innerHTML = '<span>⏳</span><span>Downloading...</span>'; }
 
-        let blobToSave = currentActivePdfNote.blob;
-        if (!blobToSave) {
-          const res = await fetch(toDirectDownloadUrl(currentActivePdfNote.url));
-          if (!res.ok) throw new Error('Download failed');
-          blobToSave = await res.blob();
+        if (currentActivePdfNote.url && /^https?:\/\//i.test(currentActivePdfNote.url)) {
+          const directUrl = toDirectDownloadUrl(currentActivePdfNote.url);
+          const link = document.createElement('a');
+          link.href = directUrl;
+          link.setAttribute('download', cleanFileName);
+          link.setAttribute('target', '_blank');
+          link.rel = 'noopener noreferrer';
+          document.body.appendChild(link);
+          link.click();
+          document.body.removeChild(link);
+        } else if (currentActivePdfNote.blob) {
+          const reader = new FileReader();
+          reader.onload = function() {
+            const link = document.createElement('a');
+            link.href = reader.result;
+            link.download = cleanFileName;
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+          };
+          reader.readAsDataURL(currentActivePdfNote.blob);
         }
 
-        const blobUrl = URL.createObjectURL(blobToSave);
-        const link = document.createElement('a');
-        link.href = blobUrl;
-        link.download = cleanFileName;
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
-        setTimeout(function() { URL.revokeObjectURL(blobUrl); }, 5000);
-
         if (statusBar) {
-          statusBar.textContent = '✅ "' + cleanFileName + '" download ho gayi hai! Aapke phone ke Internal Storage → Download folder mein check karein.';
+          statusBar.textContent = '✅ "' + cleanFileName + '" download shuru ho gayi hai! Internal Storage → Download folder me check karein.';
           statusBar.classList.remove('hidden');
         }
       } catch (e) {
-        const fallbackLink = document.createElement('a');
-        fallbackLink.href = toDirectDownloadUrl(currentActivePdfNote.url);
-        fallbackLink.download = cleanFileName;
-        fallbackLink.target = '_blank';
-        document.body.appendChild(fallbackLink);
-        fallbackLink.click();
-        document.body.removeChild(fallbackLink);
+        if (currentActivePdfNote.url) {
+          window.open(toDirectDownloadUrl(currentActivePdfNote.url), '_blank');
+        }
       } finally {
         if (btn) { btn.disabled = false; btn.innerHTML = '<span>⬇️</span><span>Download PDF</span>'; }
       }
@@ -4208,16 +4211,36 @@ document.addEventListener('click', function(event) {
       };
 
       const body = document.getElementById('noteItDetailBody');
-      if (file.purpose === 'PDF') {
-        const blobUrl = URL.createObjectURL(file.blob);
+            if (file.purpose === 'PDF') {
+        currentActivePdfNote = { url: '', title: file.name, blob: file.blob };
         body.innerHTML = '<div class="space-y-3">' +
           '<div class="flex flex-wrap items-center justify-between gap-2 bg-blue-50 p-3 rounded-xl border border-blue-200">' +
           '<span class="text-xs font-bold text-[#183B70]">📄 ' + file.name + '.pdf</span>' +
-          '<div class="flex items-center gap-2">' +
-          '<a href="' + blobUrl + '" download="' + file.name + '.pdf" class="px-4 py-2 bg-emerald-600 text-white text-xs font-bold rounded-xl shadow">⬇️ Download to Mobile</a>' +
-          '<a href="' + blobUrl + '" target="_blank" class="px-3.5 py-2 bg-[#183B70] text-white text-xs font-bold rounded-xl">↗ Fullscreen</a>' +
-          '</div></div>' +
-          '<iframe src="' + blobUrl + '" class="w-full h-[70vh] rounded-xl border border-slate-200 bg-slate-50"></iframe></div>';
+          '<button onclick="downloadCurrentNotePdfToDevice()" class="px-4 py-2 bg-emerald-600 text-white text-xs font-bold rounded-xl shadow">⬇️ Download to Mobile</button>' +
+          '</div>' +
+          '<div id="noteItPdfPages" class="space-y-3 max-h-[72vh] overflow-y-auto custom-scroll"></div></div>';
+
+        navTo('viewNoteItDetail');
+
+        (async function() {
+          const box = document.getElementById('noteItPdfPages');
+          if (!box || !window.pdfjsLib || !file.blob) return;
+          const buf = await file.blob.arrayBuffer();
+          const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
+          const width = Math.max(300, (box.clientWidth || window.innerWidth - 40) - 12);
+          for (let p = 1; p <= pdf.numPages; p++) {
+            const page = await pdf.getPage(p);
+            const vp1 = page.getViewport({ scale: 1 });
+            const vp = page.getViewport({ scale: Math.max((width / vp1.width) * 2.2, 2.2) });
+            const canvas = document.createElement('canvas');
+            canvas.width = vp.width;
+            canvas.height = vp.height;
+            canvas.style.width = '100%';
+            canvas.className = 'rounded-xl shadow bg-white border border-slate-200';
+            await page.render({ canvasContext: canvas.getContext('2d'), viewport: vp }).promise;
+            box.appendChild(canvas);
+          }
+        })();
       } else if (file.purpose === 'PICTURE') {
         const imgUrl = URL.createObjectURL(file.blob);
         body.innerHTML = '<div class="space-y-3 text-center">' +
